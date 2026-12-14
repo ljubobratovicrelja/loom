@@ -149,6 +149,20 @@ export interface DataFileEntry {
   size: number
 }
 
+/** Target of the in-graph preview window. */
+export interface PreviewTarget {
+  /** Data node key this target belongs to. Empty for ad-hoc file previews. */
+  rootKey: string
+  name: string
+  /** Full display path (raw node path, extended by drill-down). */
+  path: string
+  type: DataType
+  /** Path relative to the rootKey node's directory. Empty = the node itself. */
+  relPath?: string
+  /** Parent data node key when the file lives inside a directory node. */
+  nestedIn?: string
+}
+
 export interface ConditionConfig {
   script: string
   inputs?: Record<string, string>

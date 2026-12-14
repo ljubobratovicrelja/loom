@@ -211,10 +211,17 @@ export function useApi() {
   )
 
   const openPath = useCallback(
-    async (path: string): Promise<boolean> => {
+    async (path: string, key?: string, rel?: string): Promise<boolean> => {
       const signal = getSignal('openPath')
       try {
-        const res = await fetch(`${API_BASE}/open-path?path=${encodeURIComponent(path)}`, {
+        const params = new URLSearchParams()
+        if (key) {
+          params.set('key', key)
+          if (rel) params.set('rel', rel)
+        } else {
+          params.set('path', path)
+        }
+        const res = await fetch(`${API_BASE}/open-path?${params.toString()}`, {
           method: 'POST',
           signal,
         })
