@@ -296,6 +296,10 @@ def list_data_files(
     name: str | None = Query(None, description="Data node key to list"),
     path: str | None = Query(None, description="Raw directory path to list"),
     nested_in: str | None = Query(None, description="Parent data node key for a nested path"),
+    key: str | None = Query(None, description="Data node key; lists inside its resolved directory"),
+    rel: str | None = Query(
+        None, description="Subdirectory relative to the keyed node's directory"
+    ),
     limit: int = Query(500, ge=1, le=5000),
 ) -> dict[str, Any]:
     """List files inside a directory data node.
@@ -304,6 +308,10 @@ def list_data_files(
     directory data node's output plug lets you pick one of its files, which is
     added as a nested file data node. Paths are returned relative to the
     directory root, skipping hidden entries.
+
+    ``key`` + ``rel`` is the canonical form: it resolves through ``$key`` so
+    ``nested_in`` containers and drill-down subdirectories both work. ``name``
+    and ``path``/``nested_in`` are kept for older callers.
     """
     from loom.runner import PipelineConfig
 
@@ -313,7 +321,9 @@ def list_data_files(
 
     try:
         config = PipelineConfig.from_yaml(state.config_path)
-        if name and name in config.variables:
+        if key:
+            resolved = _resolve_preview_path(config, "", key=key, rel=rel)
+        elif name and name in config.variables:
             resolved = config.resolve_path(f"${name}")
         elif path is not None:
             parent_key = nested_in.lstrip("$") if nested_in else ""
@@ -643,6 +653,33 @@ def get_preview_by_path(
 _CONTENT_CHUNK_SIZE = 1024 * 1024
 
 
+def _resolve_preview_path(
+    config: Any,
+    path: str,
+    key: str | None = None,
+    rel: str | None = None,
+) -> Path:
+    """Resolve a preview target to an absolute local path.
+
+    ``key`` names a data node. Resolving through ``$key`` keeps nodes declared
+    with ``nested_in`` inside their container directory, which a raw relative
+    ``path`` cannot express. ``rel`` is an optional path relative to that
+    node's directory (drill-down inside a directory node). Without a usable
+    key the plain ``path`` is resolved exactly as before.
+    """
+    if key:
+        clean_key = key.lstrip("$")
+        if clean_key in config.variables:
+            base: Path = config.resolve_path(f"${clean_key}")
+            if not rel:
+                return base
+            root = base if base.is_dir() else base.parent
+            child = Path(rel)
+            return child if child.is_absolute() else root / child
+    resolved: Path = config.resolve_path(path)
+    return resolved
+
+
 def _content_media_type(suffix: str) -> str:
     """Map a file suffix to a media type for the content endpoint."""
     import mimetypes
@@ -654,7 +691,13 @@ def _content_media_type(suffix: str) -> str:
 @router.get("/api/content/by-path", response_model=None)
 def get_content_by_path(
     request: Request,
-    path: str = Query(..., description="Path to the file"),
+    path: str = Query(
+        "", description="Path to the file (absolute, or relative to the pipeline directory)"
+    ),
+    key: str | None = Query(
+        None, description="Data node key; resolves $key so nested_in nodes work"
+    ),
+    rel: str | None = Query(None, description="Path relative to the keyed node's directory"),
     download: bool = Query(False, description="Send as attachment instead of inline"),
 ) -> Response:
     """Stream raw file content for the in-graph preview window.
@@ -662,33 +705,45 @@ def get_content_by_path(
     Unlike ``/api/thumbnail/by-path`` and ``/api/preview/by-path`` this returns
     the full file, so images render at full resolution and videos play. Supports
     HTTP Range requests (206 + ``Content-Range``) so browsers can seek in video
-    without downloading the whole file first. The path is resolved through the
-    pipeline config exactly like the other ``by-path`` endpoints, so relative
-    paths and ``$variables`` work the same way.
+    without downloading the whole file first.
+
+    A ``key`` resolves through ``$key`` and is the preferred form: it is the
+    only way to reach a data node declared with ``nested_in``. ``path`` remains
+    supported for ad-hoc files (step scripts, config files).
     """
     from fastapi.responses import RedirectResponse
 
     from loom.runner import PipelineConfig
 
-    # Remote assets are not local files: hand the browser the URL and let it
-    # fetch from the origin. The preview window points <img>/<video> straight at
-    # the URL, so this path only matters for direct API use.
-    if is_url(path):
-        return RedirectResponse(path, status_code=302)
-
     if not state.config_path or not state.config_path.exists():
         raise HTTPException(status_code=404, detail="No pipeline loaded")
 
+    if not path and not key:
+        raise HTTPException(status_code=400, detail="Either 'key' or 'path' is required")
+
     try:
         config = PipelineConfig.from_yaml(state.config_path)
-        resolved = config.resolve_path(path)
-    except HTTPException:
-        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not load pipeline config: {e}")
+
+    # Raw, unresolved value first: remote assets are handed straight to the
+    # browser, and a $key may itself point at a URL.
+    raw = path
+    if key:
+        try:
+            raw = config.get_raw_path(f"${key.lstrip('$')}")
+        except Exception:
+            raw = path
+    if is_url(raw):
+        return RedirectResponse(raw, status_code=302)
+
+    try:
+        resolved = _resolve_preview_path(config, path, key=key, rel=rel)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not resolve path: {e}")
 
     if not resolved.is_file():
-        raise HTTPException(status_code=404, detail=f"File not found: {path}")
+        raise HTTPException(status_code=404, detail=f"File not found: {raw}")
 
     try:
         file_size = resolved.stat().st_size
@@ -908,18 +963,30 @@ def clean_all_data(
 
 
 @router.post("/api/open-path")
-def open_path(path: str = Query(...)) -> dict[str, str]:
+def open_path(
+    path: str = Query("", description="Absolute path, or relative to the pipeline directory"),
+    key: str | None = Query(None, description="Data node key; resolves $key (nested_in aware)"),
+    rel: str | None = Query(None, description="Path relative to the keyed node's directory"),
+) -> dict[str, str]:
     """Open a file or folder with the system's default application.
 
-    The path can be absolute or relative. Relative paths are resolved
-    relative to the config file's directory.
+    A ``key`` resolves through ``$key`` so nodes declared with ``nested_in``
+    open at their container path; ``rel`` addresses a file inside a directory
+    node. A plain ``path`` is resolved relative to the pipeline directory.
     """
-    # Start with the path as given
-    resolved_path = Path(path)
+    from loom.runner import PipelineConfig
 
-    # If relative and config is loaded, resolve relative to config directory
-    if not resolved_path.is_absolute() and state.config_path:
-        resolved_path = state.config_path.parent / path
+    if not path and not key:
+        raise HTTPException(status_code=400, detail="Either 'key' or 'path' is required")
+
+    if state.config_path and state.config_path.exists():
+        try:
+            config = PipelineConfig.from_yaml(state.config_path)
+            resolved_path = _resolve_preview_path(config, path, key=key, rel=rel)
+        except Exception:
+            resolved_path = Path(path)
+    else:
+        resolved_path = Path(path)
 
     if not resolved_path.exists():
         raise HTTPException(status_code=404, detail=f"Path not found: {path}")

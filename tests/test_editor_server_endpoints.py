@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from loom.ui.server import (
@@ -2045,3 +2046,153 @@ pipeline:
         client = TestClient(app)
         data = client.get("/api/data/files", params={"path": "x"}).json()
         assert data["files"] == []
+
+
+# =============================================================================
+# Tests for /api/content/by-path (raw file stream for the preview window)
+# =============================================================================
+
+
+class TestContentByPath:
+    """Tests for /api/content/by-path (raw file stream for the preview window)."""
+
+    PIPELINE = """
+data:
+  processed:
+    type: data_folder
+    path: output/processed
+  report:
+    type: json
+    path: report.json
+    nested_in: $processed
+  plain:
+    type: txt
+    path: output/plain.txt
+pipeline:
+  - name: produce
+    task: tasks/produce.py
+    outputs:
+      -o: $processed
+"""
+
+    def _client(self, tmp_path: Path) -> TestClient:
+        config = tmp_path / "pipeline.yml"
+        config.write_text(self.PIPELINE)
+        d = tmp_path / "output" / "processed"
+        d.mkdir(parents=True)
+        (d / "report.json").write_text('{"nested": true}')
+        (d / "a.txt").write_text("a")
+        (d / "sub").mkdir()
+        (d / "sub" / "b.txt").write_text("b")
+        (tmp_path / "output" / "plain.txt").write_text("plain")
+        configure(config_path=config)
+        return TestClient(app)
+
+    def test_nested_node_resolves_via_key(self, tmp_path: Path) -> None:
+        client = self._client(tmp_path)
+        response = client.get("/api/content/by-path", params={"key": "report"})
+        assert response.status_code == 200
+        assert response.text == '{"nested": true}'
+
+    def test_relative_subpath_under_key(self, tmp_path: Path) -> None:
+        client = self._client(tmp_path)
+        response = client.get(
+            "/api/content/by-path", params={"key": "processed", "rel": "sub/b.txt"}
+        )
+        assert response.status_code == 200
+        assert response.text == "b"
+
+    def test_plain_path_still_works(self, tmp_path: Path) -> None:
+        client = self._client(tmp_path)
+        response = client.get("/api/content/by-path", params={"path": "output/plain.txt"})
+        assert response.status_code == 200
+        assert response.text == "plain"
+
+    def test_missing_file_is_404(self, tmp_path: Path) -> None:
+        client = self._client(tmp_path)
+        response = client.get("/api/content/by-path", params={"key": "nope"})
+        assert response.status_code == 404
+
+    def test_no_target_is_400(self, tmp_path: Path) -> None:
+        client = self._client(tmp_path)
+        response = client.get("/api/content/by-path")
+        assert response.status_code == 400
+
+
+class TestListDataFilesByKey:
+    """Drill-down listing inside a keyed data node."""
+
+    PIPELINE = """
+data:
+  processed:
+    type: data_folder
+    path: output/processed
+  report:
+    type: json
+    path: report.json
+    nested_in: $processed
+pipeline:
+  - name: produce
+    task: tasks/produce.py
+    outputs:
+      -o: $processed
+"""
+
+    def _client(self, tmp_path: Path) -> TestClient:
+        config = tmp_path / "pipeline.yml"
+        config.write_text(self.PIPELINE)
+        d = tmp_path / "output" / "processed"
+        (d / "sub").mkdir(parents=True)
+        (d / "sub" / "b.txt").write_text("b")
+        configure(config_path=config)
+        return TestClient(app)
+
+    def test_lists_subdirectory_under_key(self, tmp_path: Path) -> None:
+        client = self._client(tmp_path)
+        data = client.get("/api/data/files", params={"key": "processed", "rel": "sub"}).json()
+        assert [f["path"] for f in data["files"]] == ["b.txt"]
+
+    def test_lists_nested_file_node_parent(self, tmp_path: Path) -> None:
+        client = self._client(tmp_path)
+        data = client.get("/api/data/files", params={"key": "processed"}).json()
+        assert "sub/b.txt" in [f["path"] for f in data["files"]]
+
+
+class TestOpenPathByKey:
+    """Open-in-OS must resolve nested data nodes through their key."""
+
+    def test_nested_node_opens_resolved_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = tmp_path / "pipeline.yml"
+        config.write_text(
+            """
+data:
+  processed:
+    type: data_folder
+    path: output/processed
+  report:
+    type: json
+    path: report.json
+    nested_in: $processed
+pipeline:
+  - name: produce
+    task: tasks/produce.py
+    outputs:
+      -o: $processed
+"""
+        )
+        d = tmp_path / "output" / "processed"
+        d.mkdir(parents=True)
+        (d / "report.json").write_text("{}")
+        configure(config_path=config)
+
+        opened: list[list[str]] = []
+        monkeypatch.setattr(
+            "loom.ui.server.endpoints.subprocess.run", lambda cmd, **kw: opened.append(cmd)
+        )
+
+        response = TestClient(app).post("/api/open-path", params={"key": "report"})
+
+        assert response.status_code == 200
+        assert opened and opened[0][-1] == str((d / "report.json").resolve())
