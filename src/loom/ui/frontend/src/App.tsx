@@ -2162,7 +2162,7 @@ export default function App() {
             }, 1300)
           } else {
             setPreviewTarget({
-              key: dataNode.key,
+              rootKey: dataNode.key,
               name: dataNode.name,
               path: dataNode.path,
               type: dataNode.type,
@@ -2184,7 +2184,7 @@ export default function App() {
   const handleShowCode = useCallback((path: string) => {
     const name = path.split('/').pop() ?? path
     setPreviewTarget({
-      key: name,
+      rootKey: '',
       name,
       path,
       type: 'txt' as DataType,
@@ -2232,8 +2232,8 @@ export default function App() {
   )
 
   const handlePreviewOpenInOS = useCallback(
-    (path: string) => {
-      void openPath(path)
+    (path: string, key?: string, rel?: string) => {
+      void openPath(path, key, rel)
     },
     [openPath],
   )

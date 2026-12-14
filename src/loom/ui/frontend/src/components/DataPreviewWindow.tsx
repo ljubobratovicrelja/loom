@@ -1,39 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, ExternalLink, Folder, X } from 'lucide-react'
-import type { DataType } from '../types/pipeline'
+import type { DataType, PreviewTarget } from '../types/pipeline'
 import { highlightCode, languageForPath } from '../utils/highlight'
+import { contentUrl, filesUrl, joinRel } from '../utils/preview'
 
-const API_BASE = '/api'
-
-/** Remote assets are fetched directly, bypassing the local content endpoint. */
-const isRemoteUrl = (path: string): boolean =>
-  path.startsWith('http://') || path.startsWith('https://')
-
-export interface PreviewTarget {
-  key: string
-  name: string
-  path: string
-  type: DataType
-  /** Parent data node key when the file lives inside a directory node. */
-  nestedIn?: string
-}
+export type { PreviewTarget }
 
 interface DataPreviewWindowProps {
   target: PreviewTarget
   onClose: () => void
-  onOpenInOS: (path: string) => void
+  onOpenInOS: (path: string, key?: string, rel?: string) => void
 }
 
 interface DataFileEntry {
   name: string
   path: string
   size: number
-}
-
-/** Build the URL for the raw-content endpoint (remote URLs pass through). */
-function contentUrl(path: string): string {
-  if (isRemoteUrl(path)) return path
-  return `${API_BASE}/content/by-path?path=${encodeURIComponent(path)}`
 }
 
 const TEXT_TYPES: DataType[] = ['txt', 'csv', 'json']
@@ -47,7 +29,7 @@ function formatSize(bytes: number): string {
 }
 
 /** Text body: fetch as text and render in a scrollable <pre>. */
-function TextView({ path }: { path: string }) {
+function TextView({ target }: { target: PreviewTarget }) {
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -55,7 +37,7 @@ function TextView({ path }: { path: string }) {
     const controller = new AbortController()
     setText(null)
     setError(null)
-    fetch(contentUrl(path), { signal: controller.signal })
+    fetch(contentUrl(target), { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         return res.text()
@@ -66,14 +48,14 @@ function TextView({ path }: { path: string }) {
         setError(e instanceof Error ? e.message : 'Could not read file')
       })
     return () => controller.abort()
-  }, [path])
+  }, [target])
 
   // Guard against pathological files: only render the first ~5000 lines.
   // Hooks run before the early returns so the hook order stays stable.
   const lines = text?.split('\n') ?? []
   const truncated = lines.length > 5000
   const shown = lines.slice(0, 5000).join('\n')
-  const language = languageForPath(path)
+  const language = languageForPath(target.path)
   const html = useMemo(() => highlightCode(shown, language), [shown, language])
 
   if (error) return <div className="p-4 text-sm text-red-500">Could not read file: {error}</div>
@@ -97,7 +79,7 @@ function TextView({ path }: { path: string }) {
 }
 
 /** Fullscreen toggle for image/video: request fullscreen on the media element. */
-function MediaView({ path, type }: { path: string; type: 'image' | 'video' }) {
+function MediaView({ target, type }: { target: PreviewTarget; type: 'image' | 'video' }) {
   const ref = useRef<HTMLImageElement | HTMLVideoElement | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -128,7 +110,7 @@ function MediaView({ path, type }: { path: string; type: 'image' | 'video' }) {
           ref={(el) => {
             ref.current = el
           }}
-          src={contentUrl(path)}
+          src={contentUrl(target)}
           alt=""
           className="h-full w-full object-contain"
           onError={() => setError('Could not load image')}
@@ -138,7 +120,7 @@ function MediaView({ path, type }: { path: string; type: 'image' | 'video' }) {
           ref={(el) => {
             ref.current = el
           }}
-          src={contentUrl(path)}
+          src={contentUrl(target)}
           controls
           autoPlay={false}
           className="h-full w-full object-contain"
@@ -164,17 +146,10 @@ function DirectoryView({
   const [filter, setFilter] = useState('')
 
   useEffect(() => {
-    const params = new URLSearchParams()
-    if (target.nestedIn) {
-      params.set('path', target.path)
-      params.set('nested_in', target.nestedIn)
-    } else {
-      params.set('name', target.key)
-    }
     const controller = new AbortController()
     setLoading(true)
     setError(null)
-    fetch(`${API_BASE}/data/files?${params.toString()}`, { signal: controller.signal })
+    fetch(filesUrl(target), { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         return res.json() as Promise<{
@@ -192,7 +167,7 @@ function DirectoryView({
       })
       .finally(() => setLoading(false))
     return () => controller.abort()
-  }, [target.key, target.path, target.nestedIn])
+  }, [target])
 
   const rows = useMemo(() => {
     const q = filter.trim().toLowerCase()
@@ -215,10 +190,8 @@ function DirectoryView({
           : ext === 'csv'
             ? 'csv'
             : 'txt'
-    const fullPath = target.path.endsWith('/')
-      ? `${target.path}${entry.path}`
-      : `${target.path}/${entry.path}`
-    onDrill(fullPath, type)
+    // Paths stay relative to the current directory; the parent appends them.
+    onDrill(entry.path, type)
   }
 
   if (loading) return <div className="p-4 text-sm text-slate-500">Loading…</div>
@@ -291,9 +264,15 @@ export default function DataPreviewWindow({ target, onClose, onOpenInOS }: DataP
   }, [onClose])
 
   const drill = useCallback(
-    (path: string, type: DataType) => {
+    (relPath: string, type: DataType) => {
       setBreadcrumb((prev) => [...prev, current])
-      setCurrent({ ...current, path, type, name: path.split('/').pop() ?? path })
+      setCurrent({
+        ...current,
+        relPath: joinRel(current.relPath ?? '', relPath),
+        path: joinRel(current.path, relPath),
+        type,
+        name: relPath.split('/').pop() ?? relPath,
+      })
     },
     [current],
   )
@@ -355,7 +334,7 @@ export default function DataPreviewWindow({ target, onClose, onOpenInOS }: DataP
             {current.path}
           </span>
           <button
-            onClick={() => onOpenInOS(current.path)}
+            onClick={() => onOpenInOS(current.path, current.rootKey || undefined, current.relPath)}
             className="p-1 rounded text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors flex-shrink-0"
             title="Open in native application"
           >
@@ -370,9 +349,9 @@ export default function DataPreviewWindow({ target, onClose, onOpenInOS }: DataP
           </button>
         </div>
         <div className="flex-1 min-h-0">
-          {current.type === 'image' && <MediaView path={current.path} type="image" />}
-          {current.type === 'video' && <MediaView path={current.path} type="video" />}
-          {isText && <TextView path={current.path} />}
+          {current.type === 'image' && <MediaView target={current} type="image" />}
+          {current.type === 'video' && <MediaView target={current} type="video" />}
+          {isText && <TextView target={current} />}
           {isDir && <DirectoryView target={current} onDrill={drill} />}
         </div>
       </div>

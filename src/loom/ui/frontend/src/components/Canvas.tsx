@@ -37,7 +37,7 @@ import ContainmentEdge from './ContainmentEdge'
 import NodeHotbox from './NodeHotbox'
 import FilePickerPopup from './FilePickerPopup'
 import NewFileConfirmDialog from './NewFileConfirmDialog'
-import DataPreviewWindow, { type PreviewTarget } from './DataPreviewWindow'
+import DataPreviewWindow from './DataPreviewWindow'
 import NodeContextMenu, { type ContextMenuItem } from './NodeContextMenu'
 import type {
   PipelineNode,
@@ -55,6 +55,7 @@ import type {
   GroupNodeData,
   FeedbackEdgeData,
   DataFileEntry,
+  PreviewTarget,
 } from '../types/pipeline'
 import { buildDependencyGraph } from '../utils/dependencyGraph'
 import { conditionInputsAvailable, resolvedSwitchBranches } from '../utils/logicBranches'
@@ -165,7 +166,7 @@ interface CanvasProps {
   onNodeDoubleClick?: (node: PipelineNode) => void
   previewTarget?: PreviewTarget | null
   onPreviewClose?: () => void
-  onOpenInOS?: (path: string) => void
+  onOpenInOS?: (path: string, key?: string, rel?: string) => void
   onParameterDrop?: (name: string, value: unknown, position: { x: number; y: number }) => void
   hideParameterNodes?: boolean
   selectedNodes?: PipelineNode[]
@@ -1449,7 +1450,10 @@ export default function Canvas({
             onSelect: () => onNodeDoubleClick?.(node),
           })
           if (onOpenInOS) {
-            items.push({ label: 'Open in OS', onSelect: () => onOpenInOS(dataNode.path) })
+            items.push({
+              label: 'Open in OS',
+              onSelect: () => onOpenInOS(dataNode.path, dataNode.key),
+            })
           }
         }
         if (onDeleteNode) {
