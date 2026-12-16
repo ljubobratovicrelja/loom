@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, ExternalLink, Folder, X } from 'lucide-react'
 import type { DataType, PreviewTarget } from '../types/pipeline'
-import { contentUrl, filesUrl, joinRel } from '../utils/preview'
+import { contentUrl, filesUrl, isHtmlPath, joinRel } from '../utils/preview'
+import HtmlPreview from './HtmlPreview'
 import TextView from './TextView'
 
 export type { PreviewTarget }
@@ -238,6 +239,7 @@ export default function DataPreviewWindow({ target, onClose, onOpenInOS }: DataP
 
   const isText = TEXT_TYPES.includes(current.type)
   const isDir = DIR_TYPES.includes(current.type)
+  const isHtml = isText && isHtmlPath(current.path) && !current.sourceOnly
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center">
@@ -301,7 +303,8 @@ export default function DataPreviewWindow({ target, onClose, onOpenInOS }: DataP
         <div className="flex-1 min-h-0">
           {current.type === 'image' && <MediaView target={current} type="image" />}
           {current.type === 'video' && <MediaView target={current} type="video" />}
-          {isText && <TextView target={current} />}
+          {isText && isHtml && <HtmlPreview target={current} />}
+          {isText && !isHtml && <TextView target={current} />}
           {isDir && <DirectoryView target={current} onDrill={drill} />}
         </div>
       </div>
