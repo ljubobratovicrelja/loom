@@ -161,6 +161,8 @@ export interface PreviewTarget {
   relPath?: string
   /** Parent data node key when the file lives inside a directory node. */
   nestedIn?: string
+  /** Force the source-code view even for otherwise renderable formats (Show Code). */
+  sourceOnly?: boolean
 }
 
 export interface ConditionConfig {

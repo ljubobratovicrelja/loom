@@ -2188,6 +2188,7 @@ export default function App() {
       name,
       path,
       type: 'txt' as DataType,
+      sourceOnly: true,
     })
   }, [])
 
