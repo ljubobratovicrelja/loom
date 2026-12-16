@@ -8,6 +8,10 @@ data:
   report_txt:
     type: txt
     path: output/report.txt
+  report_html:
+    # Typed txt: the preview window renders .html files as web pages by extension.
+    type: txt
+    path: output/report.html
 
 parameters:
   num_samples: 100
@@ -33,3 +37,10 @@ pipeline:
       stats: $stats_json
     outputs:
       --output: $report_txt
+
+  - name: render_report_html
+    task: tasks/render_report_html.py
+    inputs:
+      stats: $stats_json
+    outputs:
+      --output: $report_html
