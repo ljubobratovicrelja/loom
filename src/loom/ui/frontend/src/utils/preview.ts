@@ -8,6 +8,12 @@ const API_BASE = '/api'
 export const isRemoteUrl = (path: string): boolean =>
   path.startsWith('http://') || path.startsWith('https://')
 
+/** True when a path points at an HTML document (extension check, ignoring query/hash). */
+export function isHtmlPath(path: string): boolean {
+  const bare = path.split(/[?#]/, 1)[0]
+  return /\.html?$/i.test(bare)
+}
+
 /** Join a display/relative path onto a base, tolerating leading and empty parts. */
 export function joinRel(base: string, rel: string): string {
   if (!rel) return base

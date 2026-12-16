@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { PreviewTarget } from '../types/pipeline'
-import { contentUrl, filesUrl, joinRel } from './preview'
+import { contentUrl, filesUrl, isHtmlPath, joinRel } from './preview'
 
 const target = (over: Partial<PreviewTarget>): PreviewTarget => ({
   rootKey: '',
@@ -43,5 +43,23 @@ describe('preview urls', () => {
     expect(joinRel('output/processed', 'sub')).toBe('output/processed/sub')
     expect(joinRel('output/processed/', 'sub')).toBe('output/processed/sub')
     expect(joinRel('', 'sub')).toBe('sub')
+  })
+})
+
+describe('isHtmlPath', () => {
+  it('matches .html and .htm regardless of case', () => {
+    expect(isHtmlPath('output/report.html')).toBe(true)
+    expect(isHtmlPath('output/report.HTM')).toBe(true)
+  })
+
+  it('ignores query strings and fragments', () => {
+    expect(isHtmlPath('https://example.com/report.html?download=1')).toBe(true)
+    expect(isHtmlPath('report.html#section-2')).toBe(true)
+  })
+
+  it('rejects non-html paths', () => {
+    expect(isHtmlPath('output/report.txt')).toBe(false)
+    expect(isHtmlPath('output/report.html.bak')).toBe(false)
+    expect(isHtmlPath('output/html')).toBe(false)
   })
 })
