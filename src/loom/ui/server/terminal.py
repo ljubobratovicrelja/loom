@@ -1,17 +1,21 @@
 """WebSocket terminal for real-time pipeline execution streaming."""
 
 import asyncio
-import fcntl
 import json
 import os
-import pty
 import signal
+import sys
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from . import state
 from .models import RunRequest
+from .terminal_windows import run_parallel_step, run_sequential_step, run_single_step
+
+if sys.platform != "win32":
+    import fcntl
+    import pty
 
 
 def classify_exit_status(wait_status: int, cancelled: bool = False) -> str:
@@ -243,6 +247,10 @@ async def _run_single_step(
     await websocket.send_text(f"\x1b[36m[RUNNING]\x1b[0m {step_name}\r\n")
     await websocket.send_text(f"  {cmd_str}\r\n")
 
+    if sys.platform == "win32":
+        await run_single_step(websocket, step_name, cmd)
+        return
+
     # Create PTY
     step_master_fd, step_slave_fd = pty.openpty()
 
@@ -472,6 +480,9 @@ async def _run_parallel_steps(
         await websocket.send_bytes(
             f"[OUTPUT:{step_name}]\x1b[36m[RUNNING]\x1b[0m {step_name}\r\n  {cmd_str}\r\n".encode()
         )
+
+        if sys.platform == "win32":
+            return await run_parallel_step(websocket, step_name, cmd, cancelled_steps)
 
         # Create PTY
         step_master_fd, step_slave_fd = pty.openpty()
@@ -765,6 +776,11 @@ async def _run_sequential_commands(
         await websocket.send_text(f"\x1b[36m[RUNNING]\x1b[0m {step_name}\r\n")
         await websocket.send_text(f"  {cmd_str}\r\n")
 
+        if sys.platform == "win32":
+            if not await run_sequential_step(websocket, step_name, cmd):
+                return
+            continue
+
         # Create PTY
         master_fd, slave_fd = pty.openpty()
         state.execution_state["master_fd"] = master_fd
@@ -960,6 +976,9 @@ async def _run_config_parallel_pipeline_with_commands(
             )
         except Exception:
             pass
+
+        if sys.platform == "win32":
+            return await run_parallel_step(websocket, step_name, cmd, cancelled_steps)
 
         step_master_fd, step_slave_fd = pty.openpty()
         step_pid = os.fork()

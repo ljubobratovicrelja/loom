@@ -2,6 +2,7 @@
 
 import os
 import signal
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,10 @@ def _terminate_process(pid: int | None) -> bool:
     """
     if not pid:
         return False
+    if sys.platform == "win32":
+        from .terminal_windows import terminate_pid  # it imports this module
+
+        return terminate_pid(pid)
     try:
         os.killpg(os.getpgid(pid), signal.SIGTERM)
         return True

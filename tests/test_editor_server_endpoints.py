@@ -2,6 +2,7 @@
 
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -1384,6 +1385,7 @@ class TestRunStatus:
         assert data["current_step"] == "extract_features"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="patches os.killpg; POSIX only")
 class TestStopAllProcesses:
     """Tests for state.stop_all_processes(), the cancel-all backstop."""
 
@@ -1469,22 +1471,27 @@ class TestStopAllProcesses:
 class TestClassifyExitStatus:
     """Tests for terminal.classify_exit_status()."""
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="waitpid statuses are POSIX only")
     def test_clean_exit_is_completed(self) -> None:
         """Exit code 0 should classify as completed."""
         assert _classify_exit_status(0) == "completed"
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="waitpid statuses are POSIX only")
     def test_nonzero_exit_is_failed(self) -> None:
         """A non-zero exit code should classify as failed."""
         assert _classify_exit_status(3 << 8) == "failed"
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="waitpid statuses are POSIX only")
     def test_sigterm_is_cancelled(self) -> None:
         """A SIGTERM kill (Stop button / cancel-all) should classify as cancelled."""
         assert _classify_exit_status(signal.SIGTERM) == "cancelled"
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="waitpid statuses are POSIX only")
     def test_sigint_is_cancelled(self) -> None:
         """A SIGINT kill should classify as cancelled."""
         assert _classify_exit_status(signal.SIGINT) == "cancelled"
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="waitpid statuses are POSIX only")
     def test_sigkill_is_failed(self) -> None:
         """SIGKILL (e.g. OOM) is not a user stop and must stay a failure."""
         assert _classify_exit_status(signal.SIGKILL) == "failed"
@@ -1518,6 +1525,7 @@ class TestCancelAllEndpoint:
         assert response.status_code == 200
         assert response.json() == {"status": "not_running", "stopped": []}
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="patches os.killpg; POSIX only")
     def test_stops_registered_steps(self) -> None:
         """Should signal each running step and report the names."""
         _register_running_step("step_a", pid=101, master_fd=1)
