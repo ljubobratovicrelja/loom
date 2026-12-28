@@ -25,6 +25,7 @@ from .models import (
     ValidationResult,
     ValidationWarning,
 )
+from .terminal_windows import terminate_pid
 from .validation import validate_pipeline
 
 # Matches bare ``{name}`` placeholders inside a path. These are user-defined
@@ -1133,6 +1134,11 @@ def get_run_status() -> ExecutionStatus:
 def cancel_run() -> dict[str, str]:
     """Cancel running execution."""
     if state.execution_state["pid"] and state.execution_state["status"] == "running":
+        if sys.platform == "win32":
+            if not terminate_pid(state.execution_state["pid"]):
+                return {"status": "not_found"}
+            state.execution_state["status"] = "cancelled"
+            return {"status": "cancelled"}
         try:
             os.killpg(os.getpgid(state.execution_state["pid"]), signal.SIGTERM)
             state.execution_state["status"] = "cancelled"
